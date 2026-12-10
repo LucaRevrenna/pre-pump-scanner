@@ -1,0 +1,41 @@
+import os,json,math,datetime,requests
+from pathlib import Path
+from engine import scan,DEFAULT
+import yfinance as yf
+p=Path('docs/data.json'); old=json.loads(p.read_text()) if p.exists() else {}; history=old.get('history',[]); seen={(x['symbol'],x['date']) for x in history}; now=datetime.datetime.now(datetime.timezone.utc).isoformat(); symbols=list(dict.fromkeys(x.strip() for x in (os.getenv('SYMBOLS') or DEFAULT).split(',') if x.strip())); 
+mode=os.getenv('MODE','daily'); cp=Path('docs/candidates.json'); candidates=json.loads(cp.read_text()).get('parts',{}) if cp.exists() else {}; ranked=sorted([r for part in candidates.values() for r in part['rows']],key=lambda r:r['rvol'],reverse=True)
+if mode=='hourly': symbols=list(dict.fromkeys([r['symbol'] for r in old.get('rows',[]) if r.get('signal')]+[h['symbol'] for h in history[-30:]]))
+else: symbols=list(dict.fromkeys([r['symbol'] for r in ranked]+symbols))
+rows,errors=scan(symbols); alerts=[]
+
+for r in rows:
+ if r['signal'] and r['score']>=65 and (r['symbol'],r['date']) not in seen and (datetime.date.today()-datetime.date.fromisoformat(r['date'])).days<=3:
+  h={**r,'proposed':now,'latest':r['price'],'performance':0,'latest_date':r['date'],'stage':'pre-allerta'}; history.append(h); alerts.append((h,'Pre-allerta'))
+for h in history:
+ if mode!='daily' and h['symbol'] not in symbols: continue
+ try:
+  d=yf.Ticker(h['symbol']).history(start=h['date'],auto_adjust=False); ref=d[d.index.strftime('%Y-%m-%d')==h['date']]; latest=float(d.Close.iloc[-1]); splits=d.get('Stock Splits'); factor=1
+  if splits is not None:
+   for s in splits[d.index.strftime('%Y-%m-%d')>h['date']]:
+    if s: factor*=float(s)
+  # Yahoo usually restates historical prices for splits; original recorded price is adjusted by split factor.
+  h['latest']=latest*factor; h['performance']=100*(h['latest']/h['price']-1); h['latest_date']=str(d.index[-1].date()); h['stale']=False
+  stage='rischio' if h['latest']<h['low'] else 'accelerazione' if h['performance']>=20 else 'conferma' if h['latest']>h['entry'] and any(r['symbol']==h['symbol'] and r['rvol']>=3 for r in rows) else 'pre-allerta'
+  if stage!=h['stage'] and stage!='pre-allerta': alerts.append((h,stage))
+  h['stage']=stage
+ except Exception as e: h['stale']=True; errors.append(f"Storico {h['symbol']}: {e}")
+def clean(x):
+ if isinstance(x,float) and not math.isfinite(x): return None
+ if isinstance(x,dict): return {k:clean(v) for k,v in x.items()}
+ if isinstance(x,list): return [clean(v) for v in x]
+ return x
+pending=old.get('pending',[])+[{'symbol':h['symbol'],'date':h['date'],'message':f"{stage}: {h['symbol']} | score {h['score']} | RVOL {h['rvol']:.1f}x"} for h,stage in alerts]; remaining=[]
+for a in pending:
+ try:
+  if not os.getenv('NTFY_TOPIC'): continue
+  url=os.getenv('APP_URL','').rstrip('/')+'/#'+a['symbol']
+  headers={'Title':'PRE-PUMP SCANNER'}
+  if url.startswith('https://'): headers['Click']=url
+  requests.post('https://ntfy.sh/'+os.environ['NTFY_TOPIC'],data=a['message'].encode(),headers=headers,timeout=15).raise_for_status()
+ except Exception as e: remaining.append(a); errors.append('Notifica: '+str(e))
+p.write_text(json.dumps(clean({'updated':now,'rows':list({r['symbol']:r for r in old.get('rows',[])+rows}.values()) if mode=='hourly' else rows,'coverage':sum(x['count'] for x in candidates.values()),'history':history,'errors':errors,'pending':remaining}),allow_nan=False))
