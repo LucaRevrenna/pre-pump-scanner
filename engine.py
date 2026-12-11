@@ -10,20 +10,28 @@ def features(d):
 def mask(f,rv=3,change=12):
  return (f.rvol>=rv)&(f.change.between(-5,change))&(f.week.between(-20,25))&(f.turnover>=100000)&(f.price>0)
 def analyze(symbol,rv=3,change=12):
- d=yf.Ticker(symbol).history(period='5y',auto_adjust=False,actions=True)
+ ticker=yf.Ticker(symbol)
+ info=ticker.get_info(); name=info.get('longName') or info.get('shortName') or symbol
+ import re
+ if info.get('quoteType')!='EQUITY' or re.search(r'\b(acquisition corp|acquisition company|blank check|warrant|preferred|rights|units)\b',name,re.I) or info.get('industry')=='Shell Companies': raise ValueError('Strumento escluso o non verificato')
+ d=ticker.history(period='5y',auto_adjust=False,actions=True)
  if len(d) and str(d.index[-1].date())==str(pd.Timestamp.now(tz=d.index.tz).date()): d=d.iloc[:-1]
  if len(d)<40: raise ValueError('Storico insufficiente')
  # remove windows around splits; raw prices used for actual levels
  f=features(d); split=d.get('Stock Splits',pd.Series(0,index=d.index)).ne(0); bad=split.rolling(21,min_periods=1).max().astype(bool); m=mask(f,rv,change)&~bad
- a=f.iloc[-1]; score=min(40, max(0,a.rvol)*5)+ (20 if -2<=a.change<=8 else 0)+(15 if a.obv>0 else 0)+(15 if a.compression<.8 else 0)+(10 if 40<=a.rsi<=70 else 0)
- samples=[]; last=-30
- for i in range(21,len(d)-21):
-  if not m.iloc[i] or i-last<21 or split.iloc[i+1:i+21].any(): continue
-  last=i; base=d.Open.iloc[i+1]; future=d.High.iloc[i+1:i+21]/base-1
+ a=f.iloc[-1]; score=min(25, max(0,a.rvol)*4)+ (20 if -2<=a.change<=8 else 0)+(20 if a.obv>0 else 0)+(20 if a.compression<.8 else 0)+(15 if 40<=a.rsi<=70 else 0)
+ samples=[]; last=-100; timing={str(t):[] for t in [10,20,50,100,500,1000]}
+ for i in range(21,len(d)-90):
+  if not m.iloc[i] or i-last<90 or split.iloc[i+1:i+91].any(): continue
+  last=i; base=d.Open.iloc[i+1]; future=d.High.iloc[i+1:i+91]/base-1
   if base<=0: continue
+  
+  for t in timing:
+   ix=np.flatnonzero(future.values>=int(t)/100)
+   if len(ix): timing[t].append(int(ix[0]+1))
   hits=np.flatnonzero(future.values>=.5); samples.append((float(future.max()),int(hits[0]+1) if len(hits) else None))
  n=len(samples); probs={str(t):round(100*sum(x[0]>=t/100 for x in samples)/n,1) if n>=30 else None for t in [20,50,100,500,1000]}; times=[x[1] for x in samples if x[1] is not None]
- return dict(symbol=symbol,date=str(d.index[-1].date()),price=float(a.price),rvol=float(a.rvol),change=float(a.change),score=round(score),signal=bool(m.iloc[-1]),entry=float(a.entry),low=float(a.low),n=n,prob=probs,days=float(np.median(times)) if n>=30 and len(times)>=10 else None,obv=bool(a.obv>0),compression=float(a.compression),rsi=float(a.rsi))
+ return dict(name=name,currency=info.get("currency"),exchange=info.get("exchange"),horizon=90,timing={t:float(np.median(v)) if n>=30 and len(v)>=10 else None for t,v in timing.items()},onset_range=[float(x) for x in np.percentile(timing["10"],[25,75])] if n>=30 and len(timing["10"])>=10 else None,symbol=symbol,date=str(d.index[-1].date()),price=float(a.price),rvol=float(a.rvol),change=float(a.change),score=round(score),signal=bool(m.iloc[-1]),entry=float(a.entry),low=float(a.low),n=n,prob=probs,days=float(np.median(times)) if n>=30 and len(times)>=10 else None,obv=bool(a.obv>0),compression=float(a.compression),rsi=float(a.rsi))
 def scan(symbols,rv=3,change=12):
  rows=[]; errors=[]
  for s in symbols:
