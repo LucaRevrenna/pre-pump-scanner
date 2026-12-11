@@ -3,6 +3,7 @@ on:
   workflow_dispatch:
   schedule:
     - cron: '17 * * * 1-5'
+    - cron: '47 * * * 1-5'
     - cron: '41 0,6,12,18 * * *'
     - cron: '11 3 * * 0'
 permissions:
@@ -25,6 +26,7 @@ jobs:
           case "${{ github.event.schedule }}" in
             '11 3 * * 0') python universe.py ;;
             '41 0,6,12,18 * * *') SHARD=$((10#$(date -u +%H)/6)) python broad.py ;;
+            '47 * * * 1-5') MODE=hourly python intraday.py ;;
             *)
               if [ ! -f docs/universe.json ]; then python universe.py; fi
               if [ "${{ github.event_name }}" = workflow_dispatch ]; then SHARD=0 python broad.py; fi
@@ -37,7 +39,7 @@ jobs:
           esac
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
-          APP_URL: ${{ vars.APP_URL }}
+          APP_URL: ${{ vars.APP_URL || 'https://lucarevrenna.github.io/pre-pump-scanner/' }}
           SYMBOLS: ${{ vars.SYMBOLS }}
       - run: |
           git config user.name scanner-bot
