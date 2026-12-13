@@ -12,9 +12,11 @@ for r in rows:
  if r['signal'] and r['score']>=65 and (r['symbol'],r['date']) not in seen and (datetime.date.today()-datetime.date.fromisoformat(r['date'])).days<=3:
   h={**r,'proposed':now,'latest':r['price'],'performance':0,'latest_date':r['date'],'stage':'pre-allerta'}; history.append(h); alerts.append((h,'Pre-allerta'))
 for h in history:
- if mode!='daily' and h['symbol'] not in symbols: continue
+ 
  try:
-  d=yf.Ticker(h['symbol']).history(start=h['date'],auto_adjust=False); ref=d[d.index.strftime('%Y-%m-%d')==h['date']]; latest=float(d.Close.iloc[-1]); splits=d.get('Stock Splits'); factor=1
+  d=yf.Ticker(h['symbol']).history(start=h['date'],auto_adjust=False); ref=d[d.index.strftime('%Y-%m-%d')==h['date']]; latest=float(d.Close.iloc[-1]);
+  if not math.isfinite(latest) or latest<=0: raise ValueError('Prezzo non valido')
+  splits=d.get('Stock Splits'); factor=1
   if splits is not None:
    for s in splits[d.index.strftime('%Y-%m-%d')>h['date']]:
     if s: factor*=float(s)
@@ -35,10 +37,10 @@ if len(pending)>3:
  pending=[{**pending[0],"message":" | ".join(a["message"] for a in pending[:3])+f" | Altri segnali: {len(pending)-3}"}]
 for a in pending:
  try:
-  if not os.getenv('NTFY_TOPIC'): continue
+  if not os.getenv('NTFY_TOPIC'): remaining.append(a); continue
   url=os.getenv('APP_URL','').rstrip('/')+'/#'+a['symbol']
   headers={'Title':'PRE-PUMP SCANNER'}
   if url.startswith('https://'): headers['Click']=url
   requests.post('https://ntfy.sh/'+os.environ['NTFY_TOPIC'],data=a['message'].encode(),headers=headers,timeout=15).raise_for_status()
  except Exception as e: remaining.append(a); errors.append('Notifica: '+type(e).__name__)
-p.write_text(json.dumps(clean({**old,'updated':now,'deep_status':{'updated':now,'attempted':len(symbols),'success':len(rows),'errors':len(errors)},'rows':list({r['symbol']:r for r in old.get('rows',[])+rows}.values()) if mode=='hourly' else rows,'coverage':sum(x['count'] for x in candidates.values()),'history':history,'errors':errors,'pending':remaining}),allow_nan=False))
+p.write_text(json.dumps(clean({**old,'updated':now,'deep_status':{'updated':now,'attempted':len(symbols),'success':len(rows),'errors':len(errors)},'rows':list({r['symbol']:r for r in old.get('rows',[])+rows}.values()) if mode=='hourly' else rows,'coverage':len({s for x in candidates.values() for s in x.get('covered_symbols',[])}) if all('covered_symbols' in x for x in candidates.values()) else None,'history':history,'excluded':[e for e in errors if ': ESCLUSO:' in e],'errors':[e for e in errors if ': ESCLUSO:' not in e],'pending':remaining}),allow_nan=False))

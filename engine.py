@@ -11,9 +11,12 @@ def mask(f,rv=3,change=12):
  return (f.rvol>=rv)&(f.change.between(-5,change))&(f.week.between(-20,25))&(f.turnover>=100000)&(f.price>0)
 def analyze(symbol,rv=3,change=12):
  ticker=yf.Ticker(symbol)
- info=ticker.get_info(); name=info.get('longName') or info.get('shortName') or symbol
+ try: info=ticker.get_info() or {}
+ except Exception: info={}
+ name=info.get('longName') or info.get('shortName') or symbol
  import re
- if info.get('quoteType')!='EQUITY' or re.search(r'\b(acquisition corp|acquisition company|blank check|warrant|preferred|rights|units)\b',name,re.I) or info.get('industry')=='Shell Companies': raise ValueError('Strumento escluso o non verificato')
+ kind=str(info.get('quoteType') or '').upper()
+ if (kind and kind!='EQUITY') or re.search(r'\b(acquisition corp|acquisition company|blank check|warrant[s]?|preferred|rights|units)\b',name,re.I) or info.get('industry')=='Shell Companies': raise ValueError('ESCLUSO: strumento non pertinente')
  d=ticker.history(period='5y',auto_adjust=False,actions=True)
  if len(d) and str(d.index[-1].date())==str(pd.Timestamp.now(tz=d.index.tz).date()): d=d.iloc[:-1]
  if len(d)<40: raise ValueError('Storico insufficiente')
@@ -31,7 +34,7 @@ def analyze(symbol,rv=3,change=12):
    if len(ix): timing[t].append(int(ix[0]+1))
   hits=np.flatnonzero(future.values>=.5); samples.append((float(future.max()),int(hits[0]+1) if len(hits) else None))
  n=len(samples); probs={str(t):round(100*sum(x[0]>=t/100 for x in samples)/n,1) if n>=30 else None for t in [20,50,100,500,1000]}; times=[x[1] for x in samples if x[1] is not None]
- return dict(name=name,currency=info.get("currency"),exchange=info.get("exchange"),horizon=90,timing={t:float(np.median(v)) if n>=30 and len(v)>=10 else None for t,v in timing.items()},onset_range=[float(x) for x in np.percentile(timing["10"],[25,75])] if n>=30 and len(timing["10"])>=10 else None,symbol=symbol,date=str(d.index[-1].date()),price=float(a.price),rvol=float(a.rvol),change=float(a.change),score=round(score),signal=bool(m.iloc[-1]),entry=float(a.entry),low=float(a.low),n=n,prob=probs,days=float(np.median(times)) if n>=30 and len(times)>=10 else None,obv=bool(a.obv>0),compression=float(a.compression),rsi=float(a.rsi))
+ return dict(classification_verified=kind=="EQUITY" and name!=symbol,name=name,currency=info.get("currency"),exchange=info.get("exchange"),horizon=90,timing={t:float(np.median(v)) if n>=30 and len(v)>=10 else None for t,v in timing.items()},onset_range=[float(x) for x in np.percentile(timing["10"],[25,75])] if n>=30 and len(timing["10"])>=10 else None,symbol=symbol,date=str(d.index[-1].date()),price=float(a.price),rvol=float(a.rvol),change=float(a.change),score=round(score),signal=bool(m.iloc[-1]),entry=float(a.entry),low=float(a.low),n=n,prob=probs,days=float(np.median(times)) if n>=30 and len(times)>=10 else None,obv=bool(a.obv>0),compression=float(a.compression),rsi=float(a.rsi))
 def scan(symbols,rv=3,change=12):
  rows=[]; errors=[]
  for s in symbols:
