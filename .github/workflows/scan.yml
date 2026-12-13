@@ -16,8 +16,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 110
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - run: pip install -r requirements.txt
@@ -44,9 +46,9 @@ jobs:
       - run: |
           git config user.name scanner-bot
           git config user.email scanner@users.noreply.github.com
-          git add docs/
+          git add docs/data.json docs/candidates.json docs/universe.json 2>/dev/null || git add -A docs/
           git diff --cached --quiet || git commit -m 'Aggiornamento scanner'
-          git push
+          git push origin HEAD:main
       - uses: actions/upload-pages-artifact@v3
         with:
           path: docs
